@@ -31,8 +31,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--auto",
         action="store_true",
         help=(
-            "Silently launch if exactly 1 running Steam game is detected; "
-            "otherwise open the GUI window."
+            "Silently launch if exactly 1 running Steam game is detected and the "
+            "configured executable exists; otherwise open the GUI window."
         ),
     )
     parser.add_argument(
@@ -110,7 +110,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     games = detect_running_games()
 
-    if args.auto and len(games) == 1:
+    if args.auto and len(games) == 1 and config.resolved_exe_path().is_file():
         return run_auto_launch(
             games[0],
             config,

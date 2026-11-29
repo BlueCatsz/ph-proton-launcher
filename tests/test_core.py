@@ -710,16 +710,36 @@ class ConfigAndLauncherTests(unittest.TestCase):
 
     def test_cli_auto_runs_silently_without_gui_for_single_game(self) -> None:
         one_game = [SteamGame("230410", "Warframe")]
-        with (
-            mock.patch("ph_proton_launcher.__main__.load_config", return_value=AppConfig()),
-            mock.patch("ph_proton_launcher.__main__.detect_running_games", return_value=one_game),
-            mock.patch("ph_proton_launcher.__main__.run_auto_launch", return_value=0) as mock_auto,
-            mock.patch("ph_proton_launcher.__main__._run_gui") as mock_gui,
-        ):
-            rc = cli_main.main(["--auto"])
-            self.assertEqual(rc, 0)
-            mock_auto.assert_called_once()
-            mock_gui.assert_not_called()
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_exe = Path(tmp) / "ProcessHacker.exe"
+            fake_exe.write_bytes(b"MZ")
+            cfg = AppConfig(process_hacker_exe=str(fake_exe))
+            with (
+                mock.patch("ph_proton_launcher.__main__.load_config", return_value=cfg),
+                mock.patch("ph_proton_launcher.__main__.detect_running_games", return_value=one_game),
+                mock.patch("ph_proton_launcher.__main__.run_auto_launch", return_value=0) as mock_auto,
+                mock.patch("ph_proton_launcher.__main__._run_gui") as mock_gui,
+            ):
+                rc = cli_main.main(["--auto"])
+                self.assertEqual(rc, 0)
+                mock_auto.assert_called_once()
+                mock_gui.assert_not_called()
+
+    def test_cli_auto_falls_back_to_gui_when_exe_missing(self) -> None:
+        one_game = [SteamGame("230410", "Warframe")]
+        with tempfile.TemporaryDirectory() as tmp:
+            missing_exe = Path(tmp) / "MissingProcessHacker.exe"
+            cfg = AppConfig(process_hacker_exe=str(missing_exe))
+            with (
+                mock.patch("ph_proton_launcher.__main__.load_config", return_value=cfg),
+                mock.patch("ph_proton_launcher.__main__.detect_running_games", return_value=one_game),
+                mock.patch("ph_proton_launcher.__main__.run_auto_launch") as mock_auto,
+                mock.patch("ph_proton_launcher.__main__._run_gui", return_value=0) as mock_gui,
+            ):
+                rc = cli_main.main(["--auto"])
+                self.assertEqual(rc, 0)
+                mock_auto.assert_not_called()
+                mock_gui.assert_called_once()
 
     def test_cli_download_saves_installed_exe_path(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1078,6 +1098,59 @@ class HeadlessGuiTests(unittest.TestCase):
 
             win._download_thread = None
             win._download_worker = None
+            win.deleteLater()
+
+    def test_copy_log_download_verification_label_and_enter_launch(self) -> None:
+        from PyQt6.QtWidgets import QProgressDialog
+
+        games = [SteamGame("620", "Portal 2"), SteamGame("230410", "Warframe")]
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            win = MainWindow(
+                config=AppConfig(),
+                config_path=cfg_path,
+                start_verbose=True,
+                initial_games=games,
+            )
+
+            # Empty log copy reports status without touching clipboard
+            win.copy_log_button.click()
+            self.assertEqual(win.status_label.text(), "Verbose log is empty.")
+
+            # Populated log copy writes plain text to clipboard
+            win._append_log_line("[started] PID 4242")
+            win.copy_log_button.click()
+            clipboard = QApplication.clipboard()
+            self.assertIsNotNone(clipboard)
+            self.assertEqual(clipboard.text(), "[started] PID 4242\n")
+            self.assertEqual(win.status_label.text(), "Copied verbose log to clipboard.")
+
+            # Download progress at 100% switches to verification/extraction label
+            win._download_label = "Process Hacker 2.39"
+            dlg = QProgressDialog("Downloading…", "Cancel", 0, 0, win)
+            dlg.setAutoClose(False)
+            dlg.setAutoReset(False)
+            win._progress_dialog = dlg
+            win._on_download_progress(1048576, 1048576)
+            self.assertEqual(dlg.maximum(), 100)
+            self.assertEqual(dlg.value(), 100)
+            self.assertIn("Verifying and extracting", dlg.labelText())
+            win._close_progress_dialog()
+
+            # Enter on a selected game clears manual AppID and launches
+            win.games_list.setCurrentRow(1)
+            win.manual_appid_input.setText("999999")
+            with mock.patch.object(win, "launch_selected") as mock_launch:
+                win._on_game_enter_pressed()
+                self.assertEqual(win.manual_appid_input.text(), "")
+                mock_launch.assert_called_once()
+
+            # Enter when placeholder row is shown does nothing
+            win.refresh_games(games=[])
+            with mock.patch.object(win, "launch_selected") as mock_launch:
+                win._on_game_enter_pressed()
+                mock_launch.assert_not_called()
+
             win.deleteLater()
 
 

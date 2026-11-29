@@ -23,6 +23,7 @@ from PyQt6.QtGui import (
     QIcon,
     QKeySequence,
     QRegularExpressionValidator,
+    QShortcut,
     QTextCursor,
 )
 from PyQt6.QtWidgets import (
@@ -255,6 +256,10 @@ class MainWindow(QMainWindow):
         self.games_list.itemClicked.connect(self._on_game_clicked)
         self.games_list.currentItemChanged.connect(self._on_game_current_changed)
         self.games_list.itemDoubleClicked.connect(self._on_game_double_clicked)
+        for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            shortcut = QShortcut(QKeySequence(key), self.games_list)
+            shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
+            shortcut.activated.connect(self._on_game_enter_pressed)
         root.addWidget(self.games_list)
 
         # 3. Manual AppID fallback row
@@ -353,6 +358,14 @@ class MainWindow(QMainWindow):
         log_header.addWidget(log_title)
         log_header.addStretch(1)
 
+        self.copy_log_button = QPushButton("Copy")
+        copy_icon = QIcon.fromTheme("edit-copy")
+        if not copy_icon.isNull():
+            self.copy_log_button.setIcon(copy_icon)
+        self.copy_log_button.setToolTip("Copy verbose output to clipboard")
+        self.copy_log_button.clicked.connect(self._copy_log)
+        log_header.addWidget(self.copy_log_button)
+
         self.clear_log_button = QPushButton("Clear")
         self.clear_log_button.clicked.connect(self._clear_log)
         log_header.addWidget(self.clear_log_button)
@@ -407,6 +420,16 @@ class MainWindow(QMainWindow):
         self._apply_verbose_layout(checked)
         self.log_container.setVisible(checked)
         QTimer.singleShot(0, self._sync_window_size)
+
+    def _copy_log(self) -> None:
+        text = self.log_view.toPlainText()
+        if not text:
+            self.status_label.setText("Verbose log is empty.")
+            return
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(text)
+        self.status_label.setText("Copied verbose log to clipboard.")
 
     def _clear_log(self) -> None:
         self.log_view.clear()
@@ -539,10 +562,13 @@ class MainWindow(QMainWindow):
             if dlg.maximum() != 100:
                 dlg.setRange(0, 100)
             dlg.setValue(min(100, int(downloaded * 100 / total)))
-            mb_total = total / 1048576
-            dlg.setLabelText(
-                f"Downloading {self._download_label}… ({mb_done:.1f} / {mb_total:.1f} MiB)"
-            )
+            if downloaded >= total:
+                dlg.setLabelText(f"Verifying and extracting {self._download_label}…")
+            else:
+                mb_total = total / 1048576
+                dlg.setLabelText(
+                    f"Downloading {self._download_label}… ({mb_done:.1f} / {mb_total:.1f} MiB)"
+                )
         else:
             if dlg.maximum() != 0:
                 dlg.setRange(0, 0)
@@ -635,6 +661,13 @@ class MainWindow(QMainWindow):
             return
         self.manual_appid_input.clear()
         self.games_list.setCurrentItem(item)
+        self.launch_selected()
+
+    def _on_game_enter_pressed(self) -> None:
+        item = self.games_list.currentItem()
+        if item is None or not item.isSelected() or not item.data(Qt.ItemDataRole.UserRole):
+            return
+        self.manual_appid_input.clear()
         self.launch_selected()
 
     def _on_manual_appid_edited(self, text: str) -> None:

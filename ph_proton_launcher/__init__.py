@@ -2,4 +2,4 @@
 
 APP_ID = "ph-proton-launcher"
 APP_NAME = "Process Hacker (Proton)"
-__version__ = "1.0.0"
+__version__ = "1.1.0"
