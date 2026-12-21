@@ -688,6 +688,37 @@ class ConfigAndLauncherTests(unittest.TestCase):
                 self.assertEqual(rc_tb, 1)
                 self.assertEqual(len(errors), 1)
 
+    def test_auto_launch_survives_non_utf8_wine_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_exe = Path(tmp) / "ProcessHacker.exe"
+            fake_exe.write_bytes(b"MZ")
+            cfg = AppConfig(process_hacker_exe=str(fake_exe))
+            errors: list[tuple[str, str, str]] = []
+
+            # Real subprocess.run with the launcher's kwargs, but a child that emits
+            # cp1252 bytes like Wine ``fixme:`` lines do, then fails quickly.
+            child = (
+                "import sys; sys.stdout.buffer.write(b'fixme:font caf\\xe9\\n'); "
+                "sys.stderr.buffer.write(b'err: \\xff\\xfe\\n'); sys.exit(3)"
+            )
+
+            def real_runner(_cmd, **kwargs):
+                return subprocess.run([sys.executable, "-c", child], **kwargs)
+
+            with mock.patch("ph_proton_launcher.launcher.shutil.which", return_value="/usr/bin/protontricks-launch"):
+                rc = run_auto_launch(
+                    SteamGame("230410", "Warframe"),
+                    cfg,
+                    runner=real_runner,
+                    notifier=lambda *_: True,
+                    error_presenter=lambda t, m, d: errors.append((t, m, d)),
+                )
+
+            self.assertEqual(rc, 3)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("fixme:font caf\ufffd", errors[0][2])
+            self.assertIn("err: \ufffd\ufffd", errors[0][2])
+
     def test_cli_auto_routes_to_gui_when_zero_or_multiple_games(self) -> None:
         with (
             mock.patch("ph_proton_launcher.__main__.load_config", return_value=AppConfig()),
@@ -927,6 +958,36 @@ class HeadlessGuiTests(unittest.TestCase):
             self.assertIn("stdout line", log_text)
             self.assertIn("stderr line", log_text)
             self.assertIn("[finished] exit code 0", log_text)
+            win.deleteLater()
+
+    def test_log_decodes_utf8_split_across_reads(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            win = MainWindow(
+                config=AppConfig(),
+                config_path=Path(tmp) / "config.json",
+                start_verbose=True,
+                initial_games=[],
+            )
+            loop = QEventLoop()
+            win.process.finished.connect(lambda _code, _status: loop.quit())
+            QTimer.singleShot(5000, loop.quit)
+
+            # "č" (c4 8d) and "é" (c3 a9) are split across separate flushed writes, and
+            # the stream ends on an incomplete sequence that must still be reported.
+            child = (
+                "import sys, time\n"
+                "out = sys.stdout.buffer\n"
+                "for part in (b'Z:\\\\home\\\\ivan\\xc4', b'\\x8di\\xc3', b'\\xa9\\n', b'tail \\xe2\\x82'):\n"
+                "    out.write(part); out.flush(); time.sleep(0.15)\n"
+            )
+            win.start_command(sys.executable, ["-c", child], target_label="Split UTF-8")
+            loop.exec()
+            QApplication.processEvents()
+
+            log_text = win.log_view.toPlainText()
+            self.assertIn("Z:\\home\\ivan\u010di\u00e9", log_text)
+            self.assertIn("tail \ufffd", log_text)
+            self.assertEqual(log_text.count("\ufffd"), 1)
             win.deleteLater()
 
     def test_stop_button_suppresses_error_dialog_and_close_progress_dialog_blocks_cancel(self) -> None:

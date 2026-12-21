@@ -315,7 +315,10 @@ def run_auto_launch(
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            # Wine/Proton output is not guaranteed to be UTF-8 (e.g. cp1252 bytes in
+            # ``fixme:`` lines); strict decoding would crash --auto after the session.
+            encoding="utf-8",
+            errors="replace",
         )
     except OSError as exc:
         if error_presenter is not None:
