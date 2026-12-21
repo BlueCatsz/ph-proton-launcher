@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import shlex
 import signal
 import threading
@@ -199,6 +200,9 @@ class MainWindow(QMainWindow):
         self._progress_dialog: QProgressDialog | None = None
         self._download_label = ""
 
+        # Incremental so a multi-byte UTF-8 character split across two reads
+        # is not turned into two U+FFFD replacement characters.
+        self._output_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self.process = QProcess(self)
         self.process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self.process.started.connect(self._on_process_started)
@@ -748,6 +752,7 @@ class MainWindow(QMainWindow):
 
         self._output_chunks.clear()
         self._output_size = 0
+        self._output_decoder.reset()
         self._last_error_handled = False
         self._stop_requested = False
         self._terminate_sent = False
@@ -829,10 +834,11 @@ class MainWindow(QMainWindow):
             f"Running {self._active_tool_name} for {self._active_target_label} (PID {pid})…"
         )
 
-    def _on_process_output(self) -> None:
+    def _on_process_output(self, *, final: bool = False) -> None:
         raw = bytes(self.process.readAllStandardOutput())
-        if raw:
-            self._append_log_text(raw.decode("utf-8", errors="replace"))
+        text = self._output_decoder.decode(raw, final=final)
+        if text:
+            self._append_log_text(text)
 
     def _on_process_error(self, error: QProcess.ProcessError) -> None:
         if error == QProcess.ProcessError.FailedToStart:
@@ -852,7 +858,7 @@ class MainWindow(QMainWindow):
     def _on_process_finished(
         self, exit_code: int, exit_status: QProcess.ExitStatus
     ) -> None:
-        self._on_process_output()
+        self._on_process_output(final=True)
         was_stopped = self._stop_requested
         self._stop_requested = False
         self._terminate_sent = False
