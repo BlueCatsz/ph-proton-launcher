@@ -129,6 +129,10 @@ Removes `~/.local/share/ph-proton-launcher/` and `~/.local/share/applications/ph
 
 This project was designed, written, and reviewed with AI assistance, then verified with automated unit/headless Qt tests and live testing on Linux (KDE Plasma 6 Wayland). Because the codebase is small and dependency-light (pure Python standard library + PyQt6), you are encouraged to read through the source files before running them—issues, code reviews, and pull requests are welcome.
 
+## Support
+
+Everything here stays free. If it's useful to you, optional tips are welcome on [Ko-fi](https://ko-fi.com/bluecatsz).
+
 ## License
 
 [MIT](LICENSE)
